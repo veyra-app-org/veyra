@@ -1,53 +1,45 @@
-name: bench-diag
+name: bench-package
 on:
   push:
-    branches: [bench/ci4]
+    branches: [bench/ci6]
 permissions:
   contents: read
   actions: read
 jobs:
-  diag:
+  pack:
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with:
-          ref: bench/diag
-          persist-credentials: false
-          submodules: false
+        with: { persist-credentials: false, submodules: false }
       - uses: actions/download-artifact@v4
+        with: { name: app-base, run-id: 46449523701, github-token: "${{ github.token }}", path: pkg/base }
+      - uses: actions/download-artifact@v4
+        with: { name: app-fix, run-id: 46449523701, github-token: "${{ github.token }}", path: pkg/fix }
+      - name: Build JRE and assemble
+        run: |
+          JH="$(cygpath -u "$JAVA_HOME_21_X64")"
+          MODS=$(grep '^MODULES=' pkg/fix/Veyra/runtime/release | sed 's/MODULES=//; s/"//g; s/\r//; s/ /,/g')
+          echo "modules: $MODS"
+          "$JH/bin/jlink.exe" --module-path "$JH/jmods" --add-modules "$MODS" --output pkg/jre --strip-debug --no-header-files --no-man-pages || { echo "jlink failed, copying full JDK"; cp -r "$JH" pkg/jre; }
+          cp bench-pkg/run-bench.cmd bench-pkg/run-bench.ps1 bench-pkg/README.txt pkg/
+          du -sh pkg pkg/*
+          ls pkg pkg/jre/bin | head -30
+      - name: Self check (no YouTube traffic)
+        run: |
+          cd pkg
+          powershell -NoProfile -ExecutionPolicy Bypass -File run-bench.ps1 -SelfCheck 2>&1 | tee ../selfcheck.txt
+      - uses: actions/upload-artifact@v4
         with:
-          name: app-fix
-          run-id: 46449523701
-          github-token: ${{ github.token }}
-          path: image
-      - name: Compile diag classes only
-        run: |
-          unset GITHUB_SHA
-          if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
-          mkdir -p out
-          scripts/gradle.sh :composeApp:compileKotlinDesktop > out/compile.txt 2>&1 || true
-          tail -15 out/compile.txt
-          find . -path "*build/classes/kotlin/*/main" -maxdepth 7 -type d | tee out/classdirs.txt; ls composeApp/build/classes/kotlin/desktop/main/dev/veyra/desktop | grep -i tapbench || echo "NO TAPBENCH CLASS"
-      - name: Diagnose (one search, one inspection, one play)
-        run: |
-          APP="$PWD/image/Veyra"
-          JAVA="$(cygpath -u "${JAVA_HOME_21_X64}")/bin/java.exe"
-          mkdir -p benchdata
-          export VEYRA_BENCH_MODE=diag VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=500 VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/diag.jsonl"
-          CP=""
-          for d in composeApp/build/classes/kotlin/desktop/main shared/build/classes/kotlin/desktop/main shared/build/classes/kotlin/jvm/main third_party/kmpYT/kmpyt/build/classes/kotlin/jvm/main third_party/kmpYT/kmpyt/build/classes/kotlin/desktop/main; do
-            if [ -d "$d" ]; then CP="$CP$(cygpath -w "$PWD/$d");"; echo "cp dir $d" | tee -a out/cpdirs.txt; fi
-          done
-          CP="$CP$(cygpath -w "$APP")\\app\\*"
-          timeout 300 "$JAVA" -cp "$CP" dev.veyra.desktop.TapBenchKt > out/run.txt 2>&1 || echo "exit/timeout $?"
-          tail -30 out/run.txt | cut -c1-400
-          grep DIAGDEBUG out/run.txt > out/debug.txt || true; cat out/debug.txt | cut -c1-1500; cat out/diag.jsonl || echo "no diag.jsonl"
+          name: veyra-bench-win-x64
+          path: pkg/
+          retention-days: 14
+          compression-level: 6
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: diag
-          path: out/
+          name: selfcheck
+          path: selfcheck.txt
