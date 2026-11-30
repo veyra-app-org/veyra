@@ -1,0 +1,87 @@
+name: bench-windows
+on:
+  push:
+    branches: [bench/ci]
+permissions:
+  contents: read
+jobs:
+  bench:
+    name: bench (${{ matrix.variant }})
+    runs-on: windows-2022
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: base
+            ref: bench/base
+          - variant: fix
+            ref: bench/fix
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+          submodules: false
+      - name: Host diagnostics
+        run: |
+          mkdir -p out
+          {
+            echo "variant=${{ matrix.variant }} ref=${{ matrix.ref }} sha=$(git rev-parse HEAD)"
+            powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).Caption; (Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; 'SoundDevices:'; Get-CimInstance Win32_SoundDevice | Select-Object Name,Status | Format-Table -HideTableHeaders; 'AudioSrv:'; (Get-Service Audiosrv).Status; 'Session:'; query session 2>&1"
+            curl -s -o /dev/null -w "youtube.com http=%{http_code} t=%{time_total}\n" https://www.youtube.com/ || echo "youtube.com unreachable"
+          } 2>&1 | tee out/host.txt
+      - name: Verify checkout
+        run: scripts/verify-checkout.sh
+      - name: Build runnable desktop app image (no installer)
+        run: |
+          if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
+          scripts/gradle.sh :composeApp:createDistributable 2>&1 | tail -40
+          find composeApp/build/compose/binaries -maxdepth 4 -name "Veyra.exe" | tee out/appfind.txt
+      - name: Setup run (first ever tap, installs media helpers)
+        run: |
+          APP="$(dirname "$(head -1 out/appfind.txt)")"
+          echo "$APP" > out/appdir.txt
+          export VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/setup.jsonl" VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=1500
+          mkdir -p benchdata
+          "$APP/runtime/bin/java.exe" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | tail -30 | tee out/setup.log
+          cat out/setup.jsonl || true
+      - name: Measured tap-to-sound runs (fresh process each, same data dir)
+        continue-on-error: true
+        run: |
+          APP="$(cat out/appdir.txt)"
+          export VEYRA_BENCH_DIR="$PWD/benchdata"
+          for delay in 3000 3000 3000 3000 3000 15000 15000 15000; do
+            VEYRA_BENCH_OUT="$PWD/out/tap.jsonl" VEYRA_BENCH_TAP_DELAY_MS=$delay \
+              "$APP/runtime/bin/java.exe" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | grep TAPBENCH || echo "run failed delay=$delay"
+          done
+          cat out/tap.jsonl
+      - name: Real app cold start to Ready (--ui-smoke, wall clock)
+        continue-on-error: true
+        run: |
+          APP="$(cat out/appdir.txt)"
+          mkdir -p smokedata/verification/results
+          for i in 1 2 3 4 5; do
+            s=$(date +%s%N)
+            "$APP/Veyra.exe" --ui-smoke --silent-audio --data-dir "$PWD/smokedata" --verification-result "$PWD/smokedata/verification/results/r$i.json"; rc=$?
+            e=$(date +%s%N)
+            echo "{\"run\":$i,\"exit\":$rc,\"wallMs\":$(( (e-s)/1000000 ))}" | tee -a out/coldstart.jsonl
+          done
+          cat smokedata/verification/results/*.json || true
+      - name: Launch real GUI and screenshot
+        continue-on-error: true
+        run: |
+          APP="$(cat out/appdir.txt)"
+          mkdir -p guidata
+          ("$APP/Veyra.exe" --silent-audio --data-dir "$PWD/guidata" > out/gui.log 2>&1 &)
+          sleep 30
+          powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$bmp=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; \$g=[System.Drawing.Graphics]::FromImage(\$bmp); \$g.CopyFromScreen(\$b.Location,[System.Drawing.Point]::Empty,\$b.Size); \$bmp.Save('out/gui.png'); Get-Process Veyra | Select-Object Id,MainWindowTitle | Format-Table" 2>&1 | tee -a out/gui.log
+          taskkill //F //IM Veyra.exe || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ matrix.variant }}
+          path: out/
