@@ -360,6 +360,11 @@ class AppContainer(
                 // Offline-only readiness: prepares the stored player program after the first
                 // frames so the first online play/download skips that cold work. No request is sent.
                 delay(PLAYER_PROGRAM_PREWARM_DELAY_MS)
+                // Desktop needs its already-installed helpers verified before a stored program can be
+                // initialized; doing it here keeps that cost off the first tap. Never downloads.
+                try { platform.warmUpMediaRuntime() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { }
                 platform.youtube.prewarm()
             }
             mutableNavigation.value.details.mapNotNull { it.collection }.distinctBy { it.id }.forEach { collection ->

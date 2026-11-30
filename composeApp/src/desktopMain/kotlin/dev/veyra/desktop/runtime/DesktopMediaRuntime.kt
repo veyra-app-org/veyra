@@ -71,6 +71,16 @@ internal class DesktopMediaRuntime(
     private val mutableStatus = MutableStateFlow(MediaRuntimeStatus(MediaRuntimePhase.REQUIRED, MediaRuntimeComponent.NODE))
     val status = mutableStatus.asStateFlow()
 
+    /** Verifies helpers only when both are already installed; never downloads. Used for background warm-up. */
+    suspend fun prepareIfInstalled() {
+        if (prepared != null) return
+        val installed = listOf("node", "chromium").all { component ->
+            val manifest = manifestProvider(component, platform)
+            Files.isDirectory(context.dataDirectory.resolve("runtime/helpers/$component/${manifest.archiveSha256}"), NOFOLLOW_LINKS)
+        }
+        if (installed) prepare()
+    }
+
     suspend fun prepare() {
         currentCoroutineContext().ensureActive()
         check(!closing.get()) { "Media runtime has closed" }

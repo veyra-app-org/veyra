@@ -49,6 +49,7 @@ class DesktopPlatformServices private constructor(
     // the slot is released, so a shutdown-triggered recomposition never reads a missing owner.
     override val mediaRuntimeStatus get() = runtimeStatus
     override suspend fun prepareMediaRuntime() = mediaRuntime.prepare()
+    override suspend fun warmUpMediaRuntime() = mediaRuntime.prepareIfInstalled()
     override suspend fun closeMediaRuntime() = resources.closeMediaRuntime()
     /** Safe for a published owner even if create never returned or acquired its first resource. */
     internal suspend fun closeAcquiredResources() = resources.close()

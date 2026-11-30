@@ -1,5 +1,6 @@
 package dev.veyra.desktop.runtime
 
+import dev.kmpyt.FileYouTubePlayerProgramStore
 import dev.kmpyt.YouTubeClient
 import dev.kmpyt.YouTubeDownloader
 import dev.kmpyt.YouTubeNativePlaybackLimits
@@ -46,6 +47,9 @@ internal fun createDesktopYouTubeSource(
     try {
         val cache = context.ownedPath(context.dataDirectory.resolve("tmp/kmpyt-playback"))
         DesktopProcessContext.privateDirectory(cache)
+        val programDirectory = context.ownedPath(context.dataDirectory.resolve("cache/kmpyt-player-programs"))
+        DesktopProcessContext.privateDirectory(programDirectory)
+        val programStore = FileYouTubePlayerProgramStore(programDirectory.toFile())
         val downloader = YouTubeDownloader { plan, path, progress ->
             policy.authorizeDownload(plan)
             JvmYouTubeDownloader(http, tools.requirePrepared().ffmpeg.toString()).download(plan, path, progress)
@@ -60,7 +64,7 @@ internal fun createDesktopYouTubeSource(
         }
         return YouTubeMediaSource(YouTubeClient(KtorResearchTransport(http, maximumBytes = 8_000_000), runtime, downloader,
             onClose = { try { runtime.close() } finally { http.close() } }, platformName = "JVM",
-            playbackAdapter = playback))
+            playbackAdapter = playback, programStore = programStore))
     } catch (error: Throwable) {
         runtime.close(); http.close()
         throw error

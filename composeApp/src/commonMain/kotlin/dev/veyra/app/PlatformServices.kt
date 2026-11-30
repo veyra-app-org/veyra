@@ -60,6 +60,8 @@ interface PlatformServices {
     val mediaRuntimeStatus: StateFlow<MediaRuntimeStatus> get() = readyRuntime
     /** Cancellable installation/verification of app-owned extraction tools, never media bytes. */
     suspend fun prepareMediaRuntime() = Unit
+    /** Best-effort background warm-up of already-installed extraction tools. Must not download or send requests. */
+    suspend fun warmUpMediaRuntime() = Unit
     suspend fun closeMediaRuntime() = Unit
     val supportsFileImport: Boolean get() = false
     suspend fun chooseAudioFiles(): List<ImportedAudio> = emptyList()
