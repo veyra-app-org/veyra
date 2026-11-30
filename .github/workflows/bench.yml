@@ -1,63 +1,13 @@
-name: bench-windows
+name: bench-measure
 on:
   push:
-    branches: [bench/ci]
+    branches: [bench/ci2]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    name: build (${{ matrix.variant }})
-    runs-on: windows-2022
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: base
-            ref: bench/base
-          - variant: fix
-            ref: bench/fix
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with:
-          ref: ${{ matrix.ref }}
-          persist-credentials: false
-          submodules: false
-      - name: Host diagnostics
-        run: |
-          mkdir -p out
-          {
-            echo "variant=${{ matrix.variant }} ref=${{ matrix.ref }} sha=$(git rev-parse HEAD)"
-            powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).Caption; (Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; 'SoundDevices:'; Get-CimInstance Win32_SoundDevice | Select-Object Name,Status | Format-Table -HideTableHeaders; 'AudioSrv:'; (Get-Service Audiosrv).Status; 'Session:'; query session 2>&1; exit 0"
-            curl -s -o /dev/null -w "youtube.com http=%{http_code} t=%{time_total}\n" https://www.youtube.com/ || echo "youtube.com unreachable"
-          } 2>&1 | tee out/host.txt || true
-      - name: Verify checkout
-        run: |
-          unset GITHUB_SHA
-          scripts/verify-checkout.sh
-      - name: Build runnable desktop app image (no installer)
-        run: |
-          if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
-          unset GITHUB_SHA
-          scripts/gradle.sh :composeApp:createDistributable 2>&1 | tail -40
-          find composeApp/build/compose/binaries -maxdepth 4 -name "Veyra.exe" | tee out/appfind.txt
-      - name: Package app image for the measure job
-        run: |
-          APP="$(dirname "$(head -1 out/appfind.txt)")"
-          ls "$APP" | tee out/applist.txt
-          ls "$APP/runtime/bin" | head -20 | tee -a out/applist.txt
-          mkdir -p image && cp -r "$APP" image/Veyra
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-${{ matrix.variant }}
-          path: image/
-          retention-days: 3
   measure:
     name: measure (${{ matrix.variant }})
-    needs: build
     runs-on: windows-2022
     timeout-minutes: 60
     strategy:
@@ -73,6 +23,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: app-${{ matrix.variant }}
+          run-id: 46449523701
+          github-token: ${{ github.token }}
           path: image
       - name: Host diagnostics
         run: |
@@ -85,19 +37,21 @@ jobs:
       - name: Setup run (first ever tap, installs media helpers)
         run: |
           APP="$PWD/image/Veyra"
+          JAVA="${JAVA_HOME_21_X64}/bin/java.exe"; test -x "$JAVA" && echo "$JAVA" || { echo "no jdk21"; exit 1; }; "$JAVA" -version 2>&1 | tee out/jdk.txt
           echo "$APP" > out/appdir.txt
           export VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/setup.jsonl" VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=1500
           mkdir -p benchdata
-          "$APP/runtime/bin/java.exe" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | tail -30 | tee out/setup.log || true
+          "$JAVA" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | tail -30 | tee out/setup.log || true
           cat out/setup.jsonl || true
       - name: Measured tap-to-sound runs (fresh process each, same data dir)
         continue-on-error: true
         run: |
           APP="$(cat out/appdir.txt)"
+          JAVA="${JAVA_HOME_21_X64}/bin/java.exe"
           export VEYRA_BENCH_DIR="$PWD/benchdata"
           for delay in 3000 3000 3000 3000 3000 15000 15000 15000; do
             VEYRA_BENCH_OUT="$PWD/out/tap.jsonl" VEYRA_BENCH_TAP_DELAY_MS=$delay \
-              "$APP/runtime/bin/java.exe" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | grep TAPBENCH || echo "run failed delay=$delay"
+              "$JAVA" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | grep TAPBENCH || echo "run failed delay=$delay"
           done
           cat out/tap.jsonl
       - name: Real app cold start to Ready (--ui-smoke, wall clock)
