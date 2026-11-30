@@ -47,6 +47,22 @@ fun main() {
             val ready = withTimeoutOrNull(60_000) { app.initialization.first { it !is AppInitialization.Loading } }
             r["readyMs"] = System.currentTimeMillis() - jvmStart
             r["readyState"] = ready?.let { it::class.simpleName }
+            if (System.getenv("VEYRA_BENCH_MODE") == "local") {
+                // No YouTube traffic. Times work that sits in the first tap's path in the base build.
+                delay(tapDelay)
+                val v0 = System.nanoTime()
+                val prepared = runCatching { services.prepareMediaRuntime() }
+                r["prepareInstalledHelpersMs"] = (System.nanoTime() - v0) / 1_000_000
+                r["prepareOk"] = prepared.isSuccess
+                val w0 = System.nanoTime()
+                val warm = runCatching { app.platform.youtube.prewarm() }
+                r["prewarmMs"] = (System.nanoTime() - w0) / 1_000_000
+                r["prewarmResult"] = warm.getOrNull()?.toString() ?: ("error:" + warm.exceptionOrNull()?.let { it::class.simpleName })
+                val store = java.io.File(dir.toFile(), "cache/kmpyt-player-programs")
+                r["programStoreFiles"] = store.walkTopDown().count { it.isFile }
+                r["mediaRuntimeStatus"] = services.mediaRuntimeStatus?.value?.toString()
+                return@runBlocking
+            }
             delay(tapDelay)
             val s0 = System.nanoTime()
             val page = app.platform.youtube.search(query, null)
