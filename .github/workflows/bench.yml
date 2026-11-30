@@ -1,7 +1,7 @@
-name: bench-windows
+name: bench-local
 on:
   push:
-    branches: [bench/ci]
+    branches: [bench/ci3]
 permissions:
   contents: read
 jobs:
@@ -56,73 +56,40 @@ jobs:
           path: image/
           retention-days: 3
   measure:
-    name: measure (${{ matrix.variant }})
+    name: measure (base and fix interleaved on one VM)
     needs: build
     runs-on: windows-2022
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: base
-          - variant: fix
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: app-${{ matrix.variant }}
-          path: image
-      - name: Host diagnostics
+          name: app-base
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-fix
+          path: fix
+      - name: Local-mode measurements (no YouTube traffic)
         run: |
           mkdir -p out
-          { echo "variant=${{ matrix.variant }}"
-            powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).Caption; (Get-CimInstance Win32_Processor).Name; 'SoundDevices:'; Get-CimInstance Win32_SoundDevice | Select-Object Name,Status | Format-Table -HideTableHeaders; 'AudioSrv:'; (Get-Service Audiosrv).Status; exit 0"
-            curl -s -o /dev/null -w "youtube.com http=%{http_code} t=%{time_total}\n" https://www.youtube.com/ || echo "youtube.com unreachable"
-            ls image image/Veyra image/Veyra/runtime/bin 2>&1 | head -40
-          } 2>&1 | tee out/host.txt || true
-      - name: Setup run (first ever tap, installs media helpers)
-        run: |
-          APP="$PWD/image/Veyra"
-          echo "$APP" > out/appdir.txt
-          export VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/setup.jsonl" VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=1500
-          mkdir -p benchdata
-          "$APP/runtime/bin/java.exe" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | tail -30 | tee out/setup.log || true
-          cat out/setup.jsonl || true
-      - name: Measured tap-to-sound runs (fresh process each, same data dir)
-        continue-on-error: true
-        run: |
-          APP="$(cat out/appdir.txt)"
-          export VEYRA_BENCH_DIR="$PWD/benchdata"
-          for delay in 3000 3000 3000 3000 3000 15000 15000 15000; do
-            VEYRA_BENCH_OUT="$PWD/out/tap.jsonl" VEYRA_BENCH_TAP_DELAY_MS=$delay \
-              "$APP/runtime/bin/java.exe" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | grep TAPBENCH || echo "run failed delay=$delay"
-          done
-          cat out/tap.jsonl
-      - name: Real app cold start to Ready (--ui-smoke, wall clock)
-        continue-on-error: true
-        run: |
-          APP="$(cat out/appdir.txt)"
-          mkdir -p smokedata/verification/results
-          for i in 1 2 3 4 5; do
-            s=$(date +%s%N)
-            "$APP/Veyra.exe" --ui-smoke --silent-audio --data-dir "$PWD/smokedata" --verification-result "$PWD/smokedata/verification/results/r$i.json"; rc=$?
-            e=$(date +%s%N)
-            echo "{\"run\":$i,\"exit\":$rc,\"wallMs\":$(( (e-s)/1000000 ))}" | tee -a out/coldstart.jsonl
-          done
-          cat smokedata/verification/results/*.json || true
-      - name: Launch real GUI and screenshot
-        continue-on-error: true
-        run: |
-          APP="$(cat out/appdir.txt)"
-          mkdir -p guidata
-          ("$APP/Veyra.exe" --silent-audio --data-dir "$PWD/guidata" > out/gui.log 2>&1 &)
-          sleep 30
-          powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$bmp=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; \$g=[System.Drawing.Graphics]::FromImage(\$bmp); \$g.CopyFromScreen(\$b.Location,[System.Drawing.Point]::Empty,\$b.Size); \$bmp.Save('out/gui.png'); Get-Process Veyra | Select-Object Id,MainWindowTitle | Format-Table" 2>&1 | tee -a out/gui.log
-          taskkill //F //IM Veyra.exe || true
+          { powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name; exit 0"; } | tee out/host.txt
+          JAVA="$(cygpath -u "${JAVA_HOME_21_X64}")/bin/java.exe"
+          run() { # variant dataset delay prepare
+            v=$1; d=$2; delay=$3; prep=$4
+            APPW="$(cygpath -w "$PWD/$v/Veyra")"
+            VEYRA_BENCH_MODE=local VEYRA_BENCH_PREPARE=$prep VEYRA_BENCH_TAP_DELAY_MS=$delay VEYRA_BENCH_DIR="$PWD/data-$v" VEYRA_BENCH_OUT="$PWD/out/$d-$v.jsonl" \
+              "$JAVA" -cp "$APPW\\app\\*" dev.veyra.desktop.TapBenchKt 2>&1 | grep -E "TAPBENCH|rror" | head -3
+          }
+          mkdir -p data-base data-fix
+          # one-time helper install per variant (not counted), then verified repeats alternate base/fix
+          run base setup 1000 1; run fix setup 1000 1
+          for i in 1 2 3 4 5 6 7 8; do run base local 3000 0; run fix local 3000 0; done
+          for f in out/*.jsonl; do echo "# $f"; cat "$f"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bench-${{ matrix.variant }}
+          name: bench-local
           path: out/
