@@ -37,21 +37,21 @@ jobs:
       - name: Setup run (first ever tap, installs media helpers)
         run: |
           APP="$PWD/image/Veyra"
-          JAVA="${JAVA_HOME_21_X64}/bin/java.exe"; test -x "$JAVA" && echo "$JAVA" || { echo "no jdk21"; exit 1; }; "$JAVA" -version 2>&1 | tee out/jdk.txt
+          JAVA="$(cygpath -u "${JAVA_HOME_21_X64}")/bin/java.exe"; test -x "$JAVA" && echo "$JAVA" || { echo "no jdk21"; exit 1; }; "$JAVA" -version 2>&1 | tee out/jdk.txt
           echo "$APP" > out/appdir.txt
           export VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/setup.jsonl" VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=1500
           mkdir -p benchdata
-          "$JAVA" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | tail -30 | tee out/setup.log || true
+          "$JAVA" -cp "$(cygpath -w "$APP")\\app\\*" dev.veyra.desktop.TapBenchKt 2>&1 | tail -30 | tee out/setup.log || true
           cat out/setup.jsonl || true
       - name: Measured tap-to-sound runs (fresh process each, same data dir)
         continue-on-error: true
         run: |
           APP="$(cat out/appdir.txt)"
-          JAVA="${JAVA_HOME_21_X64}/bin/java.exe"
+          JAVA="$(cygpath -u "${JAVA_HOME_21_X64}")/bin/java.exe"
           export VEYRA_BENCH_DIR="$PWD/benchdata"
           for delay in 3000 3000 3000 3000 3000 15000 15000 15000; do
             VEYRA_BENCH_OUT="$PWD/out/tap.jsonl" VEYRA_BENCH_TAP_DELAY_MS=$delay \
-              "$JAVA" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | grep TAPBENCH || echo "run failed delay=$delay"
+              "$JAVA" -cp "$(cygpath -w "$APP")\\app\\*" dev.veyra.desktop.TapBenchKt 2>&1 | grep TAPBENCH || echo "run failed delay=$delay"
           done
           cat out/tap.jsonl
       - name: Real app cold start to Ready (--ui-smoke, wall clock)
