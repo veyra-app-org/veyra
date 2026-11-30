@@ -35,10 +35,13 @@ jobs:
             curl -s -o /dev/null -w "youtube.com http=%{http_code} t=%{time_total}\n" https://www.youtube.com/ || echo "youtube.com unreachable"
           } 2>&1 | tee out/host.txt || true
       - name: Verify checkout
-        run: scripts/verify-checkout.sh
+        run: |
+          unset GITHUB_SHA
+          scripts/verify-checkout.sh
       - name: Build runnable desktop app image (no installer)
         run: |
           if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
+          unset GITHUB_SHA
           scripts/gradle.sh :composeApp:createDistributable 2>&1 | tail -40
           find composeApp/build/compose/binaries -maxdepth 4 -name "Veyra.exe" | tee out/appfind.txt
       - name: Setup run (first ever tap, installs media helpers)
