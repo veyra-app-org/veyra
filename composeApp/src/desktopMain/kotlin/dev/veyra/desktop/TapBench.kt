@@ -65,6 +65,7 @@ fun main() {
                 return@runBlocking
             }
             if (System.getenv("VEYRA_BENCH_MODE") == "diag") {
+                dev.kmpyt.extraction.DiagDebugHook.sink = { line -> System.err.println("DIAGDEBUG " + line.take(3500)) }
                 // One bounded diagnosis: one search, one anonymous inspection of its first result, one Play.
                 val page = app.platform.youtube.search(query, null)
                 val first = page.items.firstOrNull()

@@ -124,6 +124,7 @@ class YouTubeInspectionResolver(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                DiagDebugHook.sink?.invoke("fetch stage=$stage attempt=$attempt error=" + error.stackTraceToString().lines().take(25).joinToString(" // "))
                 // HTTP/decoder exception text can contain response snippets or signed URLs.
                 diagnostics += ExtractionDiagnostic(stage, "NETWORK_OR_RESPONSE_LIMIT", "The anonymous metadata request could not complete, or exceeded its bounded response limit.")
                 diagnostics += safeTransportFailure(stage, error)
@@ -260,3 +261,6 @@ internal data class YouTubePublicMetadata(val title: String? = null, val thumbna
         }
     }
 }
+
+/** Bench-only debug sink; unset in the real app. */
+object DiagDebugHook { var sink: ((String) -> Unit)? = null }

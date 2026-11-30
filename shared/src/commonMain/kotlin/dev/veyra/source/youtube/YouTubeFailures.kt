@@ -22,6 +22,7 @@ internal fun youtubePlaybackFailure(code: String): AppFailure = when (code) {
 
 /** Inspect only public stable diagnostic codes, never the accompanying response/error text. */
 internal fun ExtractionReport.sourceFailure(): AppFailure? {
+    dev.kmpyt.extraction.DiagDebugHook.sink?.invoke("sourceFailure diagnostics=" + diagnostics.joinToString(" | ") { "${it.stage}/${it.code}: ${it.message}" })
     val source = diagnostics.filter { it.stage != "youtube-oembed" }
     fun has(vararg codes: String) = source.any { it.code in codes }
     return when {
