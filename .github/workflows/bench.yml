@@ -31,9 +31,9 @@ jobs:
           mkdir -p out
           {
             echo "variant=${{ matrix.variant }} ref=${{ matrix.ref }} sha=$(git rev-parse HEAD)"
-            powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).Caption; (Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; 'SoundDevices:'; Get-CimInstance Win32_SoundDevice | Select-Object Name,Status | Format-Table -HideTableHeaders; 'AudioSrv:'; (Get-Service Audiosrv).Status; 'Session:'; query session 2>&1"
+            powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).Caption; (Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; 'SoundDevices:'; Get-CimInstance Win32_SoundDevice | Select-Object Name,Status | Format-Table -HideTableHeaders; 'AudioSrv:'; (Get-Service Audiosrv).Status; 'Session:'; query session 2>&1; exit 0"
             curl -s -o /dev/null -w "youtube.com http=%{http_code} t=%{time_total}\n" https://www.youtube.com/ || echo "youtube.com unreachable"
-          } 2>&1 | tee out/host.txt
+          } 2>&1 | tee out/host.txt || true
       - name: Verify checkout
         run: scripts/verify-checkout.sh
       - name: Build runnable desktop app image (no installer)
