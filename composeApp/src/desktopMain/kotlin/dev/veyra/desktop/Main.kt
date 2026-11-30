@@ -145,6 +145,15 @@ fun main(args: Array<String>) {
                         onOwned = { lifetime.services = it })
                     val app = AppContainer(services, lifetime.scope)
                     lifetime.container = app
+                    if (System.getenv("VEYRA_TAP_TIMING") == "1") {
+                        // Opt-in measurement: ms since tap for selection/source/engine/playing. No media ids or URLs.
+                        val log = java.io.File(System.getProperty("user.home"), "veyra-tap-timing.log")
+                        lifetime.scope.launch {
+                            app.playback.startupTiming.collect { t ->
+                                t?.let { runCatching { log.appendText("${java.time.Instant.now()} $it\n") } }
+                            }
+                        }
+                    }
                     container = app
                     app.initialize()
                 } catch (error: LinkageError) { reportStartupFailure(error); startupFailed = true }
