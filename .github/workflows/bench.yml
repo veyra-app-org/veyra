@@ -23,8 +23,21 @@ jobs:
           if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
           mkdir -p out benchdata
           export VEYRA_BENCH_MODE=diag VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=500 VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/diag.jsonl"
-          scripts/gradle.sh :composeApp:run -PmainClass=dev.veyra.desktop.TapBenchKt 2>&1 | tail -60 | tee out/gradle-tail.txt
-          cat out/diag.jsonl
+          scripts/gradle.sh :composeApp:run -PmainClass=dev.veyra.desktop.TapBenchKt > out/gradle.txt 2>&1 &
+          GP=$!
+          for i in $(seq 1 120); do
+            if ! kill -0 $GP 2>/dev/null; then break; fi
+            sleep 15
+            tail -c 300 out/gradle.txt | tr '\n' ' ' | cut -c1-250; echo
+          done
+          if kill -0 $GP 2>/dev/null; then
+            echo "STILL RUNNING after 30 min; thread dumps:"
+            for pid in $(jps -q 2>/dev/null); do echo "== $pid"; jstack $pid 2>&1 | head -80 > out/jstack-$pid.txt; done
+            jps -l
+            kill $GP 2>/dev/null || true
+          fi
+          tail -60 out/gradle.txt > out/gradle-tail.txt
+          cat out/diag.jsonl || echo "no diag.jsonl"
           { curl -s -o /dev/null -w "runner public ip info: " https://api.ipify.org; echo; } 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
