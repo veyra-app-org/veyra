@@ -41,7 +41,7 @@ jobs:
           CP="$(cygpath -w "$PWD/composeApp/build/classes/kotlin/desktop/main");$(cygpath -w "$APP")\\app\\*"
           timeout 300 "$JAVA" -cp "$CP" dev.veyra.desktop.TapBenchKt > out/run.txt 2>&1 || echo "exit/timeout $?"
           tail -30 out/run.txt | cut -c1-400
-          cat out/diag.jsonl || echo "no diag.jsonl"
+          grep DIAGDEBUG out/run.txt > out/debug.txt || true; cat out/debug.txt | cut -c1-1500; cat out/diag.jsonl || echo "no diag.jsonl"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
