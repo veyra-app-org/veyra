@@ -31,14 +31,18 @@ jobs:
           mkdir -p out
           scripts/gradle.sh :composeApp:compileKotlinDesktop > out/compile.txt 2>&1 || true
           tail -15 out/compile.txt
-          ls composeApp/build/classes/kotlin/desktop/main/dev/veyra/desktop | grep -i tapbench || echo "NO TAPBENCH CLASS"
+          find . -path "*build/classes/kotlin/*/main" -maxdepth 7 -type d | tee out/classdirs.txt; ls composeApp/build/classes/kotlin/desktop/main/dev/veyra/desktop | grep -i tapbench || echo "NO TAPBENCH CLASS"
       - name: Diagnose (one search, one inspection, one play)
         run: |
           APP="$PWD/image/Veyra"
           JAVA="$(cygpath -u "${JAVA_HOME_21_X64}")/bin/java.exe"
           mkdir -p benchdata
           export VEYRA_BENCH_MODE=diag VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=500 VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/diag.jsonl"
-          CP="$(cygpath -w "$PWD/composeApp/build/classes/kotlin/desktop/main");$(cygpath -w "$APP")\\app\\*"
+          CP=""
+          for d in composeApp/build/classes/kotlin/desktop/main shared/build/classes/kotlin/desktop/main shared/build/classes/kotlin/jvm/main third_party/kmpYT/kmpyt/build/classes/kotlin/jvm/main third_party/kmpYT/kmpyt/build/classes/kotlin/desktop/main; do
+            if [ -d "$d" ]; then CP="$CP$(cygpath -w "$PWD/$d");"; echo "cp dir $d" | tee -a out/cpdirs.txt; fi
+          done
+          CP="$CP$(cygpath -w "$APP")\\app\\*"
           timeout 300 "$JAVA" -cp "$CP" dev.veyra.desktop.TapBenchKt > out/run.txt 2>&1 || echo "exit/timeout $?"
           tail -30 out/run.txt | cut -c1-400
           grep DIAGDEBUG out/run.txt > out/debug.txt || true; cat out/debug.txt | cut -c1-1500; cat out/diag.jsonl || echo "no diag.jsonl"
