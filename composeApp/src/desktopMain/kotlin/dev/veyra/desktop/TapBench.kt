@@ -1,0 +1,71 @@
+package dev.veyra.desktop
+
+import dev.veyra.app.AppContainer
+import dev.veyra.app.AppInitialization
+import dev.veyra.desktop.runtime.DesktopNativeRuntime
+import dev.veyra.desktop.runtime.DesktopProcessContext
+import dev.veyra.playback.PlaybackPhase
+import dev.veyra.ui.music.MusicUiAction
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import java.nio.file.Path
+import kotlin.system.exitProcess
+
+/**
+ * Measurement-only entry point (not shipped as the app main). Starts the real production
+ * AppContainer and desktop services in-process, searches live YouTube, "taps" the first result
+ * through the normal Play action and records elapsed milliseconds. Silent (null) audio output.
+ *
+ * Env: VEYRA_BENCH_DIR (data dir), VEYRA_BENCH_QUERY, VEYRA_BENCH_TAP_DELAY_MS (after Ready),
+ * VEYRA_BENCH_OUT (result file, JSON line appended).
+ */
+fun main() {
+    val jvmStart = ProcessHandle.current().info().startInstant().map { it.toEpochMilli() }.orElse(System.currentTimeMillis())
+    val dir = Path.of(System.getenv("VEYRA_BENCH_DIR") ?: error("VEYRA_BENCH_DIR"))
+    val query = System.getenv("VEYRA_BENCH_QUERY") ?: "lofi hip hop radio"
+    val tapDelay = (System.getenv("VEYRA_BENCH_TAP_DELAY_MS") ?: "3000").toLong()
+    val out = System.getenv("VEYRA_BENCH_OUT")?.let { java.io.File(it) }
+    val context = DesktopProcessContext.acquire(dir)
+    DesktopNativeRuntime.initializeProcessPaths(context.dataDirectory)
+    val lifetime = DesktopLifetime(context)
+    val r = linkedMapOf<String, Any?>("tapDelayMs" to tapDelay, "query" to query)
+    var code = 0
+    try {
+        runBlocking {
+            val services = DesktopPlatformServices.create(context, true, onOwned = { lifetime.services = it })
+            r["servicesCreatedMs"] = System.currentTimeMillis() - jvmStart
+            val app = AppContainer(services, lifetime.scope)
+            lifetime.container = app
+            app.initialize()
+            val ready = withTimeoutOrNull(60_000) { app.initialization.first { it !is AppInitialization.Loading } }
+            r["readyMs"] = System.currentTimeMillis() - jvmStart
+            r["readyState"] = ready?.let { it::class.simpleName }
+            delay(tapDelay)
+            val s0 = System.nanoTime()
+            val page = app.platform.youtube.search(query, null)
+            r["searchMs"] = (System.nanoTime() - s0) / 1_000_000
+            val item = page.items.firstOrNull()
+            r["resultCount"] = page.items.size
+            if (item == null) { r["error"] = "no_result"; code = 1; return@runBlocking }
+            val t0 = System.nanoTime()
+            app.onMusicAction(MusicUiAction.Play(item))
+            val playing = withTimeoutOrNull(120_000) {
+                app.playback.state.first { it.currentItem?.id == item.id && it.isPlaying && it.phase == PlaybackPhase.PLAYING }
+            }
+            r["tapToPlayingMs"] = if (playing != null) (System.nanoTime() - t0) / 1_000_000 else null
+            r["failure"] = app.playback.state.value.failure?.code?.toString()
+            delay(2000)
+            val t = withTimeoutOrNull(5_000) { app.playback.startupTiming.first { it != null } }
+            r["startupTiming"] = t?.toString()
+            r["positionAfter2sMs"] = app.playback.state.value.positionMs
+            if (playing == null) code = 1
+        }
+    } catch (e: Throwable) { r["error"] = e::class.simpleName; code = 1 }
+    finally { runCatching { runBlocking { lifetime.close() } } }
+    val json = r.entries.joinToString(",", "{", "}") { (k, v) -> "\"$k\":" + (if (v == null) "null" else if (v is Number) v.toString() else "\"" + v.toString().replace("\"", "'") + "\"") }
+    println("TAPBENCH $json")
+    out?.appendText(json + "\n")
+    exitProcess(code)
+}
