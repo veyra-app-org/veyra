@@ -5,8 +5,8 @@ on:
 permissions:
   contents: read
 jobs:
-  bench:
-    name: bench (${{ matrix.variant }})
+  build:
+    name: build (${{ matrix.variant }})
     runs-on: windows-2022
     timeout-minutes: 90
     strategy:
@@ -44,13 +44,51 @@ jobs:
           unset GITHUB_SHA
           scripts/gradle.sh :composeApp:createDistributable 2>&1 | tail -40
           find composeApp/build/compose/binaries -maxdepth 4 -name "Veyra.exe" | tee out/appfind.txt
-      - name: Setup run (first ever tap, installs media helpers)
+      - name: Package app image for the measure job
         run: |
           APP="$(dirname "$(head -1 out/appfind.txt)")"
+          ls "$APP" | tee out/applist.txt
+          ls "$APP/runtime/bin" | head -20 | tee -a out/applist.txt
+          mkdir -p image && cp -r "$APP" image/Veyra
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.variant }}
+          path: image/
+          retention-days: 3
+  measure:
+    name: measure (${{ matrix.variant }})
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: base
+          - variant: fix
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-${{ matrix.variant }}
+          path: image
+      - name: Host diagnostics
+        run: |
+          mkdir -p out
+          { echo "variant=${{ matrix.variant }}"
+            powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).Caption; (Get-CimInstance Win32_Processor).Name; 'SoundDevices:'; Get-CimInstance Win32_SoundDevice | Select-Object Name,Status | Format-Table -HideTableHeaders; 'AudioSrv:'; (Get-Service Audiosrv).Status; exit 0"
+            curl -s -o /dev/null -w "youtube.com http=%{http_code} t=%{time_total}\n" https://www.youtube.com/ || echo "youtube.com unreachable"
+            ls image image/Veyra image/Veyra/runtime/bin 2>&1 | head -40
+          } 2>&1 | tee out/host.txt || true
+      - name: Setup run (first ever tap, installs media helpers)
+        run: |
+          APP="$PWD/image/Veyra"
           echo "$APP" > out/appdir.txt
           export VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/setup.jsonl" VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=1500
           mkdir -p benchdata
-          "$APP/runtime/bin/java.exe" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | tail -30 | tee out/setup.log
+          "$APP/runtime/bin/java.exe" -cp "$APP/app/*" dev.veyra.desktop.TapBenchKt 2>&1 | tail -30 | tee out/setup.log || true
           cat out/setup.jsonl || true
       - name: Measured tap-to-sound runs (fresh process each, same data dir)
         continue-on-error: true
