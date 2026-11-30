@@ -4,6 +4,7 @@ on:
     branches: [bench/ci4]
 permissions:
   contents: read
+  actions: read
 jobs:
   diag:
     runs-on: windows-2022
@@ -17,28 +18,30 @@ jobs:
           ref: bench/diag
           persist-credentials: false
           submodules: false
-      - name: Diagnose (one search, one inspection, one play)
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-fix
+          run-id: 46449523701
+          github-token: ${{ github.token }}
+          path: image
+      - name: Compile diag classes only
         run: |
           unset GITHUB_SHA
           if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
-          mkdir -p out benchdata
+          mkdir -p out
+          scripts/gradle.sh :composeApp:compileKotlinDesktop > out/compile.txt 2>&1 || true
+          tail -15 out/compile.txt
+          ls composeApp/build/classes/kotlin/desktop/main/dev/veyra/desktop | grep -i tapbench || echo "NO TAPBENCH CLASS"
+      - name: Diagnose (one search, one inspection, one play)
+        run: |
+          APP="$PWD/image/Veyra"
+          JAVA="$(cygpath -u "${JAVA_HOME_21_X64}")/bin/java.exe"
+          mkdir -p benchdata
           export VEYRA_BENCH_MODE=diag VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=500 VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/diag.jsonl"
-          scripts/gradle.sh :composeApp:run -PmainClass=dev.veyra.desktop.TapBenchKt > out/gradle.txt 2>&1 &
-          GP=$!
-          for i in $(seq 1 120); do
-            if ! kill -0 $GP 2>/dev/null; then break; fi
-            sleep 15
-            tail -c 300 out/gradle.txt | tr '\n' ' ' | cut -c1-250; echo
-          done
-          if kill -0 $GP 2>/dev/null; then
-            echo "STILL RUNNING after 30 min; thread dumps:"
-            for pid in $(jps -q 2>/dev/null); do echo "== $pid"; jstack $pid 2>&1 | head -80 > out/jstack-$pid.txt; done
-            jps -l
-            kill $GP 2>/dev/null || true
-          fi
-          tail -60 out/gradle.txt > out/gradle-tail.txt
+          CP="$(cygpath -w "$PWD/composeApp/build/classes/kotlin/desktop/main");$(cygpath -w "$APP")\\app\\*"
+          timeout 300 "$JAVA" -cp "$CP" dev.veyra.desktop.TapBenchKt > out/run.txt 2>&1 || echo "exit/timeout $?"
+          tail -30 out/run.txt | cut -c1-400
           cat out/diag.jsonl || echo "no diag.jsonl"
-          { curl -s -o /dev/null -w "runner public ip info: " https://api.ipify.org; echo; } 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
