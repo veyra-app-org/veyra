@@ -65,11 +65,31 @@ fun main() {
                 return@runBlocking
             }
             if (System.getenv("VEYRA_BENCH_MODE") == "diag") {
-                dev.kmpyt.extraction.DiagDebugHook.sink = { line -> System.err.println("DIAGDEBUG " + line.take(3500)) }
+                dev.veyra.source.youtube.DiagDebugHook.sink = { line -> System.err.println("DIAGDEBUG " + line.take(3500)) }
                 // One bounded diagnosis: one search, one anonymous inspection of its first result, one Play.
                 val page = app.platform.youtube.search(query, null)
                 val first = page.items.firstOrNull()
                 r["resultCount"] = page.items.size
+                if (first != null) {
+                    // Same HTTP client settings as DesktopYouTubeSource, one anonymous GET of the watch page, to capture the exception.
+                    val probe = io.ktor.client.HttpClient(io.ktor.client.engine.cio.CIO) {
+                        expectSuccess = false
+                        followRedirects = false
+                        install(io.ktor.client.plugins.HttpTimeout) { requestTimeoutMillis = 60_000; connectTimeoutMillis = 15_000; socketTimeoutMillis = 20_000 }
+                        install(io.ktor.client.plugins.compression.ContentEncoding) { gzip(); deflate() }
+                    }
+                    try {
+                        val resp = dev.kmpyt.extraction.KtorResearchTransport(probe, maximumBytes = 8_000_000).execute(
+                            dev.kmpyt.extraction.ResearchRequest("GET", "https://www.youtube.com/watch?v=" + first.source.canonicalId.substringAfter("v=").take(11), mapOf("Accept" to "text/html"), stage = "youtube-watch"))
+                        r["probeStatus"] = resp.status
+                        r["probeChars"] = resp.body.length
+                        r["probeLocation"] = resp.headers["location"]?.take(200)
+                        r["probeTitle"] = Regex("<title>([^<]{0,120})").find(resp.body)?.groupValues?.get(1)
+                    } catch (e: Throwable) {
+                        r["probeError"] = e::class.qualifiedName + ": " + (e.message ?: "").take(300)
+                        System.err.println("DIAGDEBUG probe " + e.stackTraceToString().lines().take(30).joinToString(" // "))
+                    } finally { probe.close() }
+                }
                 if (first != null) {
                     val report = runCatching { app.platform.youtube.inspectSelected(first.source.canonicalId, true) }
                     report.getOrNull()?.let { rep ->

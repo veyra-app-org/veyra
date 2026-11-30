@@ -22,7 +22,7 @@ internal fun youtubePlaybackFailure(code: String): AppFailure = when (code) {
 
 /** Inspect only public stable diagnostic codes, never the accompanying response/error text. */
 internal fun ExtractionReport.sourceFailure(): AppFailure? {
-    dev.kmpyt.extraction.DiagDebugHook.sink?.invoke("sourceFailure diagnostics=" + diagnostics.joinToString(" | ") { "${it.stage}/${it.code}: ${it.message}" })
+    DiagDebugHook.sink?.invoke("sourceFailure diagnostics=" + diagnostics.joinToString(" | ") { "${it.stage}/${it.code}: ${it.message}" })
     val source = diagnostics.filter { it.stage != "youtube-oembed" }
     fun has(vararg codes: String) = source.any { it.code in codes }
     return when {
@@ -115,3 +115,6 @@ internal fun Throwable.asYouTubeFailure(download: Boolean = false): Nothing {
     // Deliberately do not attach the original cause: native errors can contain signed URLs.
     throw VeyraException(failure)
 }
+
+/** Bench-only debug sink; unset in the real app. */
+object DiagDebugHook { var sink: ((String) -> Unit)? = null }
