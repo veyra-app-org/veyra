@@ -19,7 +19,7 @@ import kotlin.system.exitProcess
  * through the normal Play action and records elapsed milliseconds. Silent (null) audio output.
  *
  * Env: VEYRA_BENCH_DIR (data dir), VEYRA_BENCH_QUERY, VEYRA_BENCH_TAP_DELAY_MS (after Ready),
- * VEYRA_BENCH_OUT (result file, JSON line appended).
+ * VEYRA_BENCH_OUT (result file, JSON line appended), VEYRA_BENCH_PREPARE=1 (one-time helper install, as the app's setup flow does).
  */
 fun main() {
     val jvmStart = ProcessHandle.current().info().startInstant().map { it.toEpochMilli() }.orElse(System.currentTimeMillis())
@@ -36,6 +36,11 @@ fun main() {
         runBlocking {
             val services = DesktopPlatformServices.create(context, true, onOwned = { lifetime.services = it })
             r["servicesCreatedMs"] = System.currentTimeMillis() - jvmStart
+            if (System.getenv("VEYRA_BENCH_PREPARE") == "1") {
+                val p0 = System.nanoTime()
+                services.prepareMediaRuntime()
+                r["prepareHelpersMs"] = (System.nanoTime() - p0) / 1_000_000
+            }
             val app = AppContainer(services, lifetime.scope)
             lifetime.container = app
             app.initialize()
