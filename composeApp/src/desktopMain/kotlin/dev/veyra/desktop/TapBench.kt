@@ -1,3 +1,4 @@
+@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package dev.veyra.desktop
 
 import dev.veyra.app.AppContainer
@@ -61,6 +62,32 @@ fun main() {
                 val store = java.io.File(dir.toFile(), "cache/kmpyt-player-programs")
                 r["programStoreFiles"] = store.walkTopDown().count { it.isFile }
                 r["mediaRuntimeStatus"] = services.mediaRuntimeStatus?.value?.toString()
+                return@runBlocking
+            }
+            if (System.getenv("VEYRA_BENCH_MODE") == "diag") {
+                // One bounded diagnosis: one search, one anonymous inspection of its first result, one Play.
+                val page = app.platform.youtube.search(query, null)
+                val first = page.items.firstOrNull()
+                r["resultCount"] = page.items.size
+                if (first != null) {
+                    val report = runCatching { app.platform.youtube.inspectSelected(first.source.canonicalId, true) }
+                    report.getOrNull()?.let { rep ->
+                        r["diagnostics"] = rep.diagnostics.joinToString(" | ") { "${it.stage}/${it.code}: ${it.message}" }
+                        r["mediaCount"] = rep.media.size
+                        r["representations"] = rep.media.sumOf { it.representations.size }
+                        r["audioRepresentations"] = rep.media.sumOf { m -> m.representations.count { it.role == dev.kmpyt.extraction.TrackRole.AUDIO } }
+                    }
+                    report.exceptionOrNull()?.let { e ->
+                        r["inspectError"] = e::class.simpleName
+                        (e as? dev.veyra.model.VeyraException)?.let { r["inspectFailure"] = it.failure.toString() }
+                    }
+                    val t0 = System.nanoTime()
+                    app.onMusicAction(MusicUiAction.Play(first))
+                    withTimeoutOrNull(60_000) { app.playback.state.first { it.failure != null || (it.isPlaying && it.phase == PlaybackPhase.PLAYING) } }
+                    r["playMs"] = (System.nanoTime() - t0) / 1_000_000
+                    r["playFailure"] = app.playback.state.value.failure?.toString()
+                    r["playPhase"] = app.playback.state.value.phase.toString()
+                }
                 return@runBlocking
             }
             delay(tapDelay)
