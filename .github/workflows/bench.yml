@@ -1,53 +1,57 @@
-name: bench-diag
+name: bench-deck
 on:
   push:
-    branches: [bench/ci4]
+    branches: [bench/ci5]
 permissions:
   contents: read
   actions: read
 jobs:
-  diag:
+  deck:
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with:
-          ref: bench/diag
-          persist-credentials: false
-          submodules: false
+        with: { ref: bench/base, path: base, persist-credentials: false, submodules: false }
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with: { ref: bench/fix, path: fix, persist-credentials: false, submodules: false }
       - uses: actions/download-artifact@v4
         with:
           name: app-fix
           run-id: 46449523701
           github-token: ${{ github.token }}
           path: image
-      - name: Compile diag classes only
+      - name: Compile both variants
         run: |
-          unset GITHUB_SHA
-          if [ -n "${JAVA_HOME_21_X64:-}" ]; then export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"; fi
           mkdir -p out
-          scripts/gradle.sh :composeApp:compileKotlinDesktop > out/compile.txt 2>&1 || true
-          tail -15 out/compile.txt
-          find . -path "*build/classes/kotlin/*/main" -maxdepth 7 -type d | tee out/classdirs.txt; ls composeApp/build/classes/kotlin/desktop/main/dev/veyra/desktop | grep -i tapbench || echo "NO TAPBENCH CLASS"
-      - name: Diagnose (one search, one inspection, one play)
+          { echo "cpu:"; powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_Processor).NumberOfLogicalProcessors"; } > out/host.txt 2>&1 || true
+          cat out/host.txt
+          for v in base fix; do
+            ( cd $v && unset GITHUB_SHA && export JAVA_HOME="$JAVA_HOME_21_X64" && export PATH="$JAVA_HOME/bin:$PATH" && scripts/gradle.sh :composeApp:compileKotlinDesktop > ../out/compile-$v.txt 2>&1; echo "compile $v exit $?" )
+            tail -3 out/compile-$v.txt
+          done
+      - name: Setup + interleaved deck runs
         run: |
           APP="$PWD/image/Veyra"
           JAVA="$(cygpath -u "${JAVA_HOME_21_X64}")/bin/java.exe"
-          mkdir -p benchdata
-          export VEYRA_BENCH_MODE=diag VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=500 VEYRA_BENCH_DIR="$PWD/benchdata" VEYRA_BENCH_OUT="$PWD/out/diag.jsonl"
-          CP=""
-          for d in composeApp/build/classes/kotlin/desktop/main shared/build/classes/kotlin/desktop/main shared/build/classes/kotlin/jvm/main third_party/kmpYT/kmpyt/build/classes/kotlin/jvm/main third_party/kmpYT/kmpyt/build/classes/kotlin/desktop/main; do
-            if [ -d "$d" ]; then CP="$CP$(cygpath -w "$PWD/$d");"; echo "cp dir $d" | tee -a out/cpdirs.txt; fi
+          cpfor() { v=$1; CP=""; for d in composeApp/build/classes/kotlin/desktop/main shared/build/classes/kotlin/jvm/main third_party/kmpYT/kmpyt/build/classes/kotlin/jvm/main; do [ -d "$PWD/$v/$d" ] && CP="$CP$(cygpath -w "$PWD/$v/$d");"; done; echo "$CP$(cygpath -w "$APP")\\app\\*"; }
+          for v in base fix; do cpfor $v > out/cp-$v.txt; mkdir -p data-$v; done
+          for v in base fix; do
+            VEYRA_BENCH_MODE=deck VEYRA_BENCH_PREPARE=1 VEYRA_BENCH_TAP_DELAY_MS=500 VEYRA_BENCH_DIR="$PWD/data-$v" VEYRA_BENCH_OUT="$PWD/out/setup-$v.jsonl" \
+              timeout 300 "$JAVA" -cp "$(cat out/cp-$v.txt)" dev.veyra.desktop.TapBenchKt > out/setup-$v.log 2>&1 || echo "setup $v failed"
+            tail -5 out/setup-$v.log | cut -c1-500; cat out/setup-$v.jsonl || true
           done
-          CP="$CP$(cygpath -w "$APP")\\app\\*"
-          timeout 300 "$JAVA" -cp "$CP" dev.veyra.desktop.TapBenchKt > out/run.txt 2>&1 || echo "exit/timeout $?"
-          tail -30 out/run.txt | cut -c1-400
-          grep DIAGDEBUG out/run.txt > out/debug.txt || true; cat out/debug.txt | cut -c1-1500; cat out/diag.jsonl || echo "no diag.jsonl"
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            for v in base fix; do
+              VEYRA_BENCH_MODE=deck VEYRA_BENCH_TAP_DELAY_MS=3000 VEYRA_BENCH_DIR="$PWD/data-$v" VEYRA_BENCH_OUT="$PWD/out/deck-$v.jsonl" \
+                timeout 120 "$JAVA" -cp "$(cat out/cp-$v.txt)" dev.veyra.desktop.TapBenchKt > out/run-$v-$i.log 2>&1 || echo "run $v $i failed"
+            done
+          done
+          cat out/deck-base.jsonl; echo; cat out/deck-fix.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: diag
+          name: deck
           path: out/
